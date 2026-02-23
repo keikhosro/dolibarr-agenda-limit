@@ -293,29 +293,34 @@ class AgendaLimit extends CommonObject
         // Return cached result if available
         $cacheKey = (int) $user->id;
         if (array_key_exists($cacheKey, self::$_maxDateCache)) {
+            dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." returning cached result", LOG_DEBUG);
             return self::$_maxDateCache[$cacheKey];
         }
 
         // Check if module is enabled
         if (empty($conf->agendalimit->enabled)) {
+            dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." module not enabled", LOG_DEBUG);
             self::$_maxDateCache[$cacheKey] = null;
             return null;
         }
 
         // Check global enable setting
         if (empty($conf->global->AGENDALIMIT_ENABLED)) {
+            dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." global setting AGENDALIMIT_ENABLED not set", LOG_DEBUG);
             self::$_maxDateCache[$cacheKey] = null;
             return null;
         }
 
         // Admins bypass the limit by default
         if (!empty($user->admin)) {
+            dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." is admin, no limit", LOG_DEBUG);
             self::$_maxDateCache[$cacheKey] = null;
             return null;
         }
 
         // Check if user has bypass permission
         if (!empty($user->rights->agendalimit->bypass)) {
+            dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." has bypass permission", LOG_DEBUG);
             self::$_maxDateCache[$cacheKey] = null;
             return null;
         }
@@ -327,15 +332,17 @@ class AgendaLimit extends CommonObject
         $sql .= " WHERE fk_user = ".((int) $user->id);
 
         $resql = $db->query($sql);
-        if ($resql && $db->num_rows($resql) > 0) {
+        if ($resql === false) {
+            dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." ERROR querying user limit: ".$db->lasterror(), LOG_ERR);
+        } elseif ($db->num_rows($resql) > 0) {
             $obj = $db->fetch_object($resql);
+            dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." found user limit record: enabled=".$obj->limit_enabled." days=".$obj->limit_days, LOG_DEBUG);
             if ($obj->limit_enabled) {
                 $limitDays = (int) $obj->limit_days;
-            } else {
-                // User has explicit "no limit" setting
-                self::$_maxDateCache[$cacheKey] = null;
-                return null;
             }
+            // If limit_enabled=0, $limitDays stays null → falls through to group/default check
+        } else {
+            dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." no user-specific limit record found", LOG_DEBUG);
         }
 
         // If no user-specific setting, check group settings
@@ -347,11 +354,18 @@ class AgendaLimit extends CommonObject
             $sql .= " AND g.limit_enabled = 1";
 
             $resql = $db->query($sql);
-            if ($resql && $db->num_rows($resql) > 0) {
+            if ($resql === false) {
+                dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." ERROR querying group limits: ".$db->lasterror(), LOG_ERR);
+            } elseif ($db->num_rows($resql) > 0) {
                 $obj = $db->fetch_object($resql);
                 if ($obj->min_days !== null) {
                     $limitDays = (int) $obj->min_days;
+                    dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." group limit found: ".$limitDays." days", LOG_DEBUG);
+                } else {
+                    dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." no enabled group limits apply", LOG_DEBUG);
                 }
+            } else {
+                dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." no group limit records found", LOG_DEBUG);
             }
         }
 
@@ -359,7 +373,9 @@ class AgendaLimit extends CommonObject
         if ($limitDays === null) {
             if (!empty($conf->global->AGENDALIMIT_DEFAULT_DAYS)) {
                 $limitDays = (int) $conf->global->AGENDALIMIT_DEFAULT_DAYS;
+                dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." using global default: ".$limitDays." days", LOG_DEBUG);
             } else {
+                dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." no limit configured anywhere", LOG_DEBUG);
                 self::$_maxDateCache[$cacheKey] = null;
                 return null;
             }
@@ -367,6 +383,8 @@ class AgendaLimit extends CommonObject
 
         // Calculate the maximum allowed date
         $maxDate = dol_now() + ($limitDays * 24 * 60 * 60);
+
+        dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." RESULT: ".$limitDays." days, maxDate=".dol_print_date($maxDate, 'dayhour'), LOG_DEBUG);
 
         self::$_maxDateCache[$cacheKey] = $maxDate;
         return $maxDate;
@@ -388,6 +406,80 @@ class AgendaLimit extends CommonObject
         }
 
         return ($timestamp <= $maxDate);
+    }
+
+    /**
+     * Get detailed info about the effective limit for a user (admin diagnostics).
+     *
+     * @param User $user User to check
+     * @return array ['days' => int|null, 'source' => string, 'max_date' => int|null]
+     */
+    public static function getEffectiveLimitDetails(User $user)
+    {
+        global $db, $conf;
+
+        $result = array('days' => null, 'source' => 'none', 'max_date' => null);
+
+        if (empty($conf->agendalimit->enabled) || empty($conf->global->AGENDALIMIT_ENABLED)) {
+            $result['source'] = 'disabled';
+            return $result;
+        }
+
+        if (!empty($user->admin)) {
+            $result['source'] = 'admin';
+            return $result;
+        }
+
+        if (!empty($user->rights->agendalimit->bypass)) {
+            $result['source'] = 'bypass';
+            return $result;
+        }
+
+        // Check user-specific limit
+        $sql = "SELECT limit_enabled, limit_days FROM ".MAIN_DB_PREFIX."agendalimit_user";
+        $sql .= " WHERE fk_user = ".((int) $user->id);
+
+        $resql = $db->query($sql);
+        if ($resql && $db->num_rows($resql) > 0) {
+            $obj = $db->fetch_object($resql);
+            if ($obj->limit_enabled) {
+                $result['days'] = (int) $obj->limit_days;
+                $result['source'] = 'user';
+                $result['max_date'] = dol_now() + ($result['days'] * 86400);
+                return $result;
+            }
+            // If limit_enabled=0, fall through to group/default check
+        }
+
+        // Check group limit
+        if (!empty($conf->global->AGENDALIMIT_USE_GROUPS)) {
+            $sql = "SELECT MIN(g.limit_days) as min_days";
+            $sql .= " FROM ".MAIN_DB_PREFIX."agendalimit_group g";
+            $sql .= " JOIN ".MAIN_DB_PREFIX."usergroup_user ugu ON ugu.fk_usergroup = g.fk_usergroup";
+            $sql .= " WHERE ugu.fk_user = ".((int) $user->id);
+            $sql .= " AND g.limit_enabled = 1";
+
+            $resql = $db->query($sql);
+            if ($resql && $db->num_rows($resql) > 0) {
+                $obj = $db->fetch_object($resql);
+                if ($obj->min_days !== null) {
+                    $result['days'] = (int) $obj->min_days;
+                    $result['source'] = 'group';
+                    $result['max_date'] = dol_now() + ($result['days'] * 86400);
+                    return $result;
+                }
+            }
+        }
+
+        // Global default
+        if (!empty($conf->global->AGENDALIMIT_DEFAULT_DAYS)) {
+            $result['days'] = (int) $conf->global->AGENDALIMIT_DEFAULT_DAYS;
+            $result['source'] = 'default';
+            $result['max_date'] = dol_now() + ($result['days'] * 86400);
+            return $result;
+        }
+
+        return $result;
     }
 
     /**

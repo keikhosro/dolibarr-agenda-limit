@@ -115,16 +115,24 @@ if ($action == 'saveuserlimit') {
             // Update existing
             $agendalimit->limit_enabled = $limit_enabled;
             $agendalimit->limit_days = $limit_days;
-            $agendalimit->update($user);
+            $res = $agendalimit->update($user);
+            if ($res < 0) {
+                setEventMessages(null, $agendalimit->errors, 'errors');
+            } else {
+                setEventMessages($langs->trans("UserLimitSaved"), null, 'mesgs');
+            }
         } else {
             // Create new
             $agendalimit->fk_user = $fk_user;
             $agendalimit->limit_enabled = $limit_enabled;
             $agendalimit->limit_days = $limit_days;
-            $agendalimit->create($user);
+            $res = $agendalimit->create($user);
+            if ($res < 0) {
+                setEventMessages(null, $agendalimit->errors, 'errors');
+            } else {
+                setEventMessages($langs->trans("UserLimitSaved"), null, 'mesgs');
+            }
         }
-
-        setEventMessages($langs->trans("UserLimitSaved"), null, 'mesgs');
     }
 }
 
@@ -156,16 +164,24 @@ if ($action == 'savegrouplimit') {
             // Update existing
             $agendalimitgroup->limit_enabled = $limit_enabled;
             $agendalimitgroup->limit_days = $limit_days;
-            $agendalimitgroup->update($user);
+            $res = $agendalimitgroup->update($user);
+            if ($res < 0) {
+                setEventMessages(null, $agendalimitgroup->errors, 'errors');
+            } else {
+                setEventMessages($langs->trans("GroupLimitSaved"), null, 'mesgs');
+            }
         } else {
             // Create new
             $agendalimitgroup->fk_usergroup = $fk_usergroup;
             $agendalimitgroup->limit_enabled = $limit_enabled;
             $agendalimitgroup->limit_days = $limit_days;
-            $agendalimitgroup->create($user);
+            $res = $agendalimitgroup->create($user);
+            if ($res < 0) {
+                setEventMessages(null, $agendalimitgroup->errors, 'errors');
+            } else {
+                setEventMessages($langs->trans("GroupLimitSaved"), null, 'mesgs');
+            }
         }
-
-        setEventMessages($langs->trans("GroupLimitSaved"), null, 'mesgs');
     }
 }
 
@@ -277,6 +293,7 @@ if ($tab == 'users') {
         print '<td>'.$langs->trans("User").'</td>';
         print '<td class="center">'.$langs->trans("LimitEnabled").'</td>';
         print '<td class="center">'.$langs->trans("LimitDays").'</td>';
+        print '<td class="center">'.$langs->trans("EffectiveLimit").'</td>';
         print '<td class="center">'.$langs->trans("Action").'</td>';
         print '</tr>';
 
@@ -287,17 +304,21 @@ if ($tab == 'users') {
                 $userStatic->login = $obj->login;
                 $userStatic->firstname = $obj->firstname;
                 $userStatic->lastname = $obj->lastname;
+                $userStatic->fetch($obj->rowid);
+                $userStatic->getrights('agendalimit');
 
-                print '<tr class="oddeven">';
-                print '<td>'.$userStatic->getNomUrl(1).' - '.$userStatic->getFullName($langs).'</td>';
+                // Get effective limit details for this user
+                $effectiveInfo = AgendaLimit::getEffectiveLimitDetails($userStatic);
 
                 print '<form method="POST" action="'.$_SERVER["PHP_SELF"].'?tab=users">';
                 print '<input type="hidden" name="token" value="'.newToken().'">';
                 print '<input type="hidden" name="action" value="saveuserlimit">';
                 print '<input type="hidden" name="fk_user" value="'.$obj->rowid.'">';
+                print '<tr class="oddeven">';
+                print '<td>'.$userStatic->getNomUrl(1).' - '.$userStatic->getFullName($langs).'</td>';
 
                 print '<td class="center">';
-                print $form->selectyesno("limit_enabled_".$obj->rowid, ($obj->limit_enabled !== null ? $obj->limit_enabled : 1), 1);
+                print $form->selectyesno("limit_enabled_".$obj->rowid, ($obj->limit_enabled !== null ? $obj->limit_enabled : 0), 1);
                 print '</td>';
 
                 print '<td class="center">';
@@ -305,18 +326,36 @@ if ($tab == 'users') {
                 print '<input type="number" name="limit_days_'.$obj->rowid.'" value="'.$limitDays.'" min="1" max="3650" class="flat width75">';
                 print '</td>';
 
+                // Effective limit column
+                print '<td class="center nowraponall">';
+                if ($effectiveInfo['source'] == 'admin') {
+                    print '<span class="badge badge-status4">'.$langs->trans("Admin").'</span>';
+                } elseif ($effectiveInfo['source'] == 'bypass') {
+                    print '<span class="badge badge-status4">'.$langs->trans("Bypass").'</span>';
+                } elseif ($effectiveInfo['source'] == 'disabled' || $effectiveInfo['source'] == 'none') {
+                    print '<span class="opacitymedium">'.$langs->trans("NoLimit").'</span>';
+                } elseif ($effectiveInfo['source'] == 'user-disabled') {
+                    print '<span class="opacitymedium">'.$langs->trans("NoLimit").' ('.$langs->trans("User").')</span>';
+                } else {
+                    print '<strong>'.$effectiveInfo['days'].' '.$langs->trans("Days").'</strong>';
+                    print ' <span class="opacitymedium">('.$effectiveInfo['source'].')</span>';
+                    if ($effectiveInfo['max_date']) {
+                        print '<br><span class="opacitymedium small">→ '.dol_print_date($effectiveInfo['max_date'], 'day').'</span>';
+                    }
+                }
+                print '</td>';
+
                 print '<td class="center">';
                 print '<input type="submit" class="button button-save smallpaddingimp" value="'.$langs->trans("Save").'">';
-                print '</form>';
-
                 if ($obj->limit_id > 0) {
                     print ' <a href="'.$_SERVER["PHP_SELF"].'?action=deleteuserlimit&fk_user='.$obj->rowid.'&tab=users&token='.newToken().'" class="button button-delete smallpaddingimp" onclick="return confirm(\''.$langs->trans("ConfirmDelete").'\');">'.$langs->trans("Delete").'</a>';
                 }
                 print '</td>';
                 print '</tr>';
+                print '</form>';
             }
         } else {
-            print '<tr class="oddeven"><td colspan="4" class="center">'.$langs->trans("NoUsers").'</td></tr>';
+            print '<tr class="oddeven"><td colspan="5" class="center">'.$langs->trans("NoUsers").'</td></tr>';
         }
 
         print '</table>';
@@ -358,16 +397,15 @@ if ($tab == 'groups') {
 
             if ($num > 0) {
                 while ($obj = $db->fetch_object($resql)) {
-                    print '<tr class="oddeven">';
-                    print '<td>'.$obj->name.'</td>';
-
                     print '<form method="POST" action="'.$_SERVER["PHP_SELF"].'?tab=groups">';
                     print '<input type="hidden" name="token" value="'.newToken().'">';
                     print '<input type="hidden" name="action" value="savegrouplimit">';
                     print '<input type="hidden" name="fk_usergroup" value="'.$obj->rowid.'">';
+                    print '<tr class="oddeven">';
+                    print '<td>'.$obj->name.'</td>';
 
                     print '<td class="center">';
-                    print $form->selectyesno("limit_enabled_g".$obj->rowid, ($obj->limit_enabled !== null ? $obj->limit_enabled : 1), 1);
+                    print $form->selectyesno("limit_enabled_g".$obj->rowid, ($obj->limit_enabled !== null ? $obj->limit_enabled : 0), 1);
                     print '</td>';
 
                     print '<td class="center">';
@@ -377,13 +415,12 @@ if ($tab == 'groups') {
 
                     print '<td class="center">';
                     print '<input type="submit" class="button button-save smallpaddingimp" value="'.$langs->trans("Save").'">';
-                    print '</form>';
-
                     if ($obj->limit_id > 0) {
                         print ' <a href="'.$_SERVER["PHP_SELF"].'?action=deletegrouplimit&fk_usergroup='.$obj->rowid.'&tab=groups&token='.newToken().'" class="button button-delete smallpaddingimp" onclick="return confirm(\''.$langs->trans("ConfirmDelete").'\');">'.$langs->trans("Delete").'</a>';
                     }
                     print '</td>';
                     print '</tr>';
+                    print '</form>';
                 }
             } else {
                 print '<tr class="oddeven"><td colspan="4" class="center">'.$langs->trans("NoGroups").'</td></tr>';
