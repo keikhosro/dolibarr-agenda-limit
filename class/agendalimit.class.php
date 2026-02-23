@@ -369,16 +369,11 @@ class AgendaLimit extends CommonObject
             }
         }
 
-        // If still no limit found, use default
+        // If no user or group limit found, no restriction
         if ($limitDays === null) {
-            if (!empty($conf->global->AGENDALIMIT_DEFAULT_DAYS)) {
-                $limitDays = (int) $conf->global->AGENDALIMIT_DEFAULT_DAYS;
-                dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." using global default: ".$limitDays." days", LOG_DEBUG);
-            } else {
-                dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." no limit configured anywhere", LOG_DEBUG);
-                self::$_maxDateCache[$cacheKey] = null;
-                return null;
-            }
+            dol_syslog("AgendaLimit::getMaxDateForUser user=".$user->id." no limit configured for this user", LOG_DEBUG);
+            self::$_maxDateCache[$cacheKey] = null;
+            return null;
         }
 
         // Calculate the maximum allowed date
@@ -469,14 +464,6 @@ class AgendaLimit extends CommonObject
                     return $result;
                 }
             }
-        }
-
-        // Global default
-        if (!empty($conf->global->AGENDALIMIT_DEFAULT_DAYS)) {
-            $result['days'] = (int) $conf->global->AGENDALIMIT_DEFAULT_DAYS;
-            $result['source'] = 'default';
-            $result['max_date'] = dol_now() + ($result['days'] * 86400);
-            return $result;
         }
 
         return $result;
